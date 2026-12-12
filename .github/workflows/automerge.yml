@@ -16,4 +16,4 @@ jobs:
       contents: read
       issues: read
       pull-requests: read
-    uses: jonahsnider/homebrew-tap/.github/workflows/homebrew-automerge-reusable.yml@c1096f0fb774aaff3465357e636bfc5b1c542d2a # main
+    uses: jonahsnider/homebrew-tap/.github/workflows/homebrew-automerge-reusable.yml@4aa3172f2cb11d87ab11b987b893d26b67b61648 # main
