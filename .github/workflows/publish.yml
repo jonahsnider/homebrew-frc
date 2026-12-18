@@ -27,7 +27,7 @@ jobs:
       id-token: write
       issues: write
       pull-requests: write
-    uses: jonahsnider/homebrew-tap/.github/workflows/homebrew-publish-reusable.yml@0e0c2052bdea798c41efcca8a04da5c5e1e8b1cc # main
+    uses: jonahsnider/homebrew-tap/.github/workflows/homebrew-publish-reusable.yml@43707628cc658de22f92e2e1ef03408f64e4109f # main
     with:
       app_client_id: ${{ vars.BREW_COMMIT_CLIENT_ID }}
       head_sha: ${{ inputs.head_sha }}
