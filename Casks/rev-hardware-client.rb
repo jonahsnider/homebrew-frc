@@ -1,9 +1,9 @@
 cask "rev-hardware-client" do
   arch arm: "aarch64", intel: "amd64"
 
-  version "1.5.0"
-  sha256 arm:   "605a68a129ec3372cf6132887c5bc5becfc95ae2b15c5d6b6c09957f631da318",
-         intel: "07b73e5626f4a9c96ec0ceb9d04eb575f2866cab204339802eac57afa15e552c"
+  version "1.6.0"
+  sha256 arm:   "7802e0363f27bfda278d38017c5333f08a5db273a2ae3514d7cf71e5941f2e74",
+         intel: "e0648f7ac498f56859b3378b9808a45a6337dd09ff08b25c39f36a2f0174954f"
 
   url "https://rhc2.revrobotics.com/download/rev-hardware-client-#{version}-mac-#{arch}.zip"
   name "REV Hardware Client 2"
