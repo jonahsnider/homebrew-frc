@@ -6,24 +6,29 @@ require "net/http"
 require "rubygems/version"
 require "uri"
 
-# Keeps every supported CTR platform on the same stable tool release.
+# Keeps every supported CTR platform on the same tool release.
 class CtrToolsUpdater
   ROOT = File.expand_path("../..", __dir__).freeze
   INDEX_URL = "https://redist.ctr-electronics.com/index.json"
   PLATFORMS = %w[macosuniversal linuxx86-64 linuxarm64].freeze
   LINUX_PLATFORMS = %w[linuxx86-64 linuxarm64].freeze
-  REVISION_OVERRIDES = { "passerine@0.0.1" => 1 }.freeze
-  TOOLS = %w[corvus owlet passerine phoenix-diagnostic-server].freeze
-  UPSTREAM_NAMES = { "phoenix-diagnostic-server" => "PhoenixDiagnosticsProgram" }.freeze
-  VERSION_SCHEME = 1
+  # These versions already have published bottles, which can't be replaced.
+  REVISION_OVERRIDES = { "corvus@26.50.0" => 1, "passerine@0.0.1" => 1 }.freeze
+  PRERELEASE_PATTERN = /alpha|beta/i
+  # Formula names mapped to their names in the upstream index.
+  TOOLS = {
+    "corvus"                         => "corvus",
+    "corvus@2027"                    => "corvus",
+    "owlet"                          => "owlet",
+    "owlet@2027"                     => "owlet",
+    "passerine"                      => "passerine",
+    "phoenix-diagnostic-server"      => "PhoenixDiagnosticsProgram",
+    "phoenix-diagnostic-server@2027" => "PhoenixDiagnosticsProgram",
+  }.freeze
 
   class << self
     def formula_path(name)
       File.join(ROOT, "Formula", "#{name}.rb")
-    end
-
-    def version_scheme_current?(contents)
-      contents.lines(chomp: true).include?("  version_scheme #{VERSION_SCHEME}")
     end
 
     def formula_revision(contents)
@@ -31,17 +36,17 @@ class CtrToolsUpdater
     end
 
     def platforms(name)
-      (name == "phoenix-diagnostic-server") ? LINUX_PLATFORMS : PLATFORMS
+      (upstream_name(name) == "PhoenixDiagnosticsProgram") ? LINUX_PLATFORMS : PLATFORMS
     end
 
     def upstream_name(name)
-      UPSTREAM_NAMES.fetch(name, name)
+      TOOLS.fetch(name)
     end
 
     def formula_assets(name, contents)
       assets = {}
 
-      contents.scan(/^([ \t]*)url "([^"]+)"\n\1sha256 "([0-9a-f]{64})"/) do |indent, url, sha256|
+      contents.scan(/^([ \t]*)url "([^"]+)"\n(?:\1version "[^"]+"\n)?\1sha256 "([0-9a-f]{64})"/) do |indent, url, sha256|
         match = Regexp.last_match
         uri = URI(url)
         prefix = "/tools/#{upstream_name(name)}/"
@@ -73,14 +78,23 @@ class CtrToolsUpdater
       raise "#{name}: missing from #{INDEX_URL}" unless tool
 
       releases = tool.fetch("Items").select do |item|
-        version = item.fetch("Version")
-        next false if version.match?(/alpha|beta/i)
-
         platforms(name).all? { |platform| item.fetch("Urls", {}).key?(platform) }
       end
 
-      releases.max_by { |item| Gem::Version.new(item.fetch("Version")) } ||
-        raise("#{name}: no stable release supports every platform")
+      # Upstream marks most prereleases by channel, not in the version.
+      year = name[/@(\d+)$/, 1]
+      channels = index.fetch("ChannelCompliancy").select do |channel|
+        # Formulae for a specific year include its prerelease channels, like 2027-beta.
+        year ? channel.fetch("Name").start_with?(year) : channel.fetch("Name") == index.fetch("LatestChannel")
+      end
+      compliancies = channels.map { |channel| channel.fetch("Compliancy") }
+
+      releases.reject! { |item| item.fetch("Version").match?(PRERELEASE_PATTERN) } unless year
+      current = releases.select { |item| compliancies.include?(item["Compliancy"]) }
+      # Passerine has never had a release in the latest channel, so it falls back to its newest version.
+      releases = current if current.any? || name != "passerine"
+
+      releases.max_by { |item| Gem::Version.new(item.fetch("Version")) }
     end
 
     def fetch(url, redirects = 5)
@@ -114,12 +128,11 @@ class CtrToolsUpdater
     end
 
     def check
-      TOOLS.each do |name|
+      TOOLS.each_key do |name|
         contents = File.read(formula_path(name))
         assets = formula_assets(name, contents)
         versions = assets.values.map { |asset| asset.fetch(:version) }.uniq
         raise "#{name}: platform versions differ: #{versions.join(", ")}" unless versions.one?
-        raise "#{name}: version_scheme must be #{VERSION_SCHEME}" unless version_scheme_current?(contents)
 
         expected_revision = REVISION_OVERRIDES.fetch("#{name}@#{versions.first}", 0)
         raise "#{name}: revision must be #{expected_revision}" if formula_revision(contents) != expected_revision
@@ -141,11 +154,16 @@ class CtrToolsUpdater
       index = JSON.parse(fetch(INDEX_URL))
       updates = []
 
-      TOOLS.each do |name|
+      TOOLS.each_key do |name|
         path = formula_path(name)
         contents = File.read(path)
         assets = formula_assets(name, contents)
         release = latest_release(index, name)
+        unless release
+          puts "#{name}: no matching release, keeping the current version"
+          next
+        end
+
         version = release.fetch("Version")
         expected_urls = platforms(name).to_h do |platform|
           [platform, formula_url(release.fetch("Urls").fetch(platform), version, platform)]
@@ -155,21 +173,17 @@ class CtrToolsUpdater
           asset.fetch(:version) == version && asset.fetch(:url) == expected_urls.fetch(platform)
         end
         revision_current = formula_revision(contents) == expected_revision
-        next if urls_current && version_scheme_current?(contents) && revision_current
+        next if urls_current && revision_current
 
         platforms(name).each do |platform|
           asset = assets.fetch(platform)
           url = expected_urls.fetch(platform)
-          replacement = <<~FORMULA.chomp
-            #{asset.fetch(:indent)}url "#{url}"
-            #{asset.fetch(:indent)}sha256 "#{sha256(url)}"
-          FORMULA
-          contents.sub!(asset.fetch(:full_match), replacement)
-        end
-
-        unless contents.match?(/^  version_scheme /)
-          updated = contents.sub!(/^  sha256 "[0-9a-f]{64}"\n/, "\\0  version_scheme #{VERSION_SCHEME}\n")
-          raise "#{name}: missing top-level sha256" unless updated
+          indent = asset.fetch(:indent)
+          lines = ["url \"#{url}\""]
+          # Homebrew can't detect versions like 27.0.0-beta-1 from the URL.
+          lines << "version \"#{version}\"" if indent == "  " && version.match?(PRERELEASE_PATTERN)
+          lines << "sha256 \"#{sha256(url)}\""
+          contents.sub!(asset.fetch(:full_match), lines.map { |line| "#{indent}#{line}" }.join("\n"))
         end
 
         if expected_revision.zero?
@@ -193,7 +207,7 @@ class CtrToolsUpdater
       output = ENV.fetch("GITHUB_OUTPUT", nil)
       return unless output
 
-      digest = Digest::SHA256.hexdigest(TOOLS.map { |name| File.read(formula_path(name)) }.join)[0, 12]
+      digest = Digest::SHA256.hexdigest(TOOLS.keys.map { |name| File.read(formula_path(name)) }.join)[0, 12]
       File.open(output, "a") do |file|
         file.puts "updated=#{updates.any?}"
         file.puts "branch_suffix=#{digest}"

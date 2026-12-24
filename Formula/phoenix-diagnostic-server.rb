@@ -8,7 +8,9 @@ class PhoenixDiagnosticServer < Formula
   livecheck do
     url "https://redist.ctr-electronics.com/index.json"
     strategy :json do |json|
+      channel = json["ChannelCompliancy"]&.find { |t| t["Name"] == json["LatestChannel"] }&.dig("Compliancy")
       json["Tools"]&.find { |t| t["Name"] == "PhoenixDiagnosticsProgram" }&.dig("Items")&.filter_map do |item|
+        next if item["Compliancy"] != channel
         next unless %w[linuxx86-64 linuxarm64].all? { |platform| item["Urls"]&.key?(platform) }
 
         version = item["Version"]

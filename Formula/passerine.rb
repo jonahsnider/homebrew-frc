@@ -8,14 +8,15 @@ class Passerine < Formula
   livecheck do
     url "https://redist.ctr-electronics.com/index.json"
     strategy :json do |json|
-      json["Tools"]&.find { |t| t["Name"] == "passerine" }&.dig("Items")&.filter_map do |item|
-        next unless %w[macosuniversal linuxx86-64 linuxarm64].all? { |platform| item["Urls"]&.key?(platform) }
+      channel = json["ChannelCompliancy"]&.find { |t| t["Name"] == json["LatestChannel"] }&.dig("Compliancy")
+      items = json["Tools"]&.find { |t| t["Name"] == "passerine" }&.dig("Items")&.select do |item|
+        next false if item["Version"]&.match?(/alpha|beta/i)
 
-        version = item["Version"]
-        next if version&.match?(/alpha|beta/i)
-
-        version
+        %w[macosuniversal linuxx86-64 linuxarm64].all? { |platform| item["Urls"]&.key?(platform) }
       end
+      # Passerine has no release in the latest channel, so fall back to its newest version
+      current = items&.select { |item| item["Compliancy"] == channel }
+      (current.presence || items)&.map { |item| item["Version"] }
     end
   end
 
